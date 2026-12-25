@@ -1,0 +1,1693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#18191C" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Lyric Studio" />
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxOTIgMTkyIj4KPHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MiIgZmlsbD0iIzE4MTkxQyIvPgo8cmVjdCB4PSIzOCIgeT0iOTIiIHdpZHRoPSIxNiIgaGVpZ2h0PSI0NiIgcng9IjUiIGZpbGw9IiM3QzlDRjUiLz4KPHJlY3QgeD0iNjYiIHk9IjY0IiB3aWR0aD0iMTYiIGhlaWdodD0iMTAyIiByeD0iNSIgZmlsbD0iIzdDOUNGNSIvPgo8cmVjdCB4PSI5NCIgeT0iNDAiIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNTAiIHJ4PSI1IiBmaWxsPSIjRERBODVDIi8+CjxyZWN0IHg9IjEyMiIgeT0iNzAiIHdpZHRoPSIxNiIgaGVpZ2h0PSI5MCIgcng9IjUiIGZpbGw9IiM3QzlDRjUiLz4KPHJlY3QgeD0iMTUwIiB5PSI4OCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjU0IiByeD0iNSIgZmlsbD0iIzdDOUNGNSIvPgo8L3N2Zz4=" />
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Lyric Studio</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap');
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #18191C; color: #EDEDEC; height: 100%; overflow: hidden; }
+  body { font-family: 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  #app { height: 100vh; height: var(--app-height, 100vh); width: 100%; display: flex; flex-direction: column; position: relative; }
+  textarea, input, button { font-family: inherit; }
+  textarea:focus, input:focus { outline: none; }
+  button { cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
+  ::selection { background: #DDA85C55; }
+  .tap { transition: transform 100ms ease; }
+  .tap:active { transform: scale(0.97); }
+  .icon-btn { background: none; border: none; color: #95979E; padding: 6px; display: flex; align-items: center; justify-content: center; }
+  .hidden-file { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
+  svg { display: block; }
+  #notes-content b, #notes-content strong { font-weight: 700; }
+  #notes-content i, #notes-content em { font-style: italic; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+  "use strict";
+
+  var LS_PROJECTS = "daw-projects-list";
+  function projectKey(id) { return "daw-project-" + id; }
+  function audioKey(id) { return "daw-audio-" + id; }
+
+  function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function lsSet(key, val) { try { localStorage.setItem(key, val); return true; } catch (e) { return false; } }
+  function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) {} }
+
+  var IDB_NAME = "daw-audio-db";
+  var IDB_STORE = "audio";
+  var idbPromise = null;
+  function openIdb() {
+    if (!window.indexedDB) return Promise.reject(new Error("no-idb"));
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(function (resolve, reject) {
+      var req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = function (e) {
+        var db = e.target.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = function (e) { resolve(e.target.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+    return idbPromise;
+  }
+  function idbSetBlob(key, blob) {
+    return openIdb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(blob, key);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    }).catch(function () { return false; });
+  }
+  function idbGetBlob(key) {
+    return openIdb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(IDB_STORE, "readonly");
+        var req = tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess = function () { resolve(req.result || null); };
+        req.onerror = function () { reject(req.error); };
+      });
+    }).catch(function () { return null; });
+  }
+  function idbDeleteBlob(key) {
+    return openIdb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete(key);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { resolve(); };
+      });
+    }).catch(function () {});
+  }
+
+  function formatTime(s) {
+    if (!isFinite(s) || s < 0) s = 0;
+    var m = Math.floor(s / 60);
+    var sec = Math.floor(s % 60);
+    return m + ":" + (sec < 10 ? "0" : "") + sec;
+  }
+  function formatDate(ts) {
+    var d = new Date(ts);
+    return d.toLocaleDateString("en-US", { day: "numeric", month: "numeric", year: "2-digit" });
+  }
+  function formatBpm(v) {
+    var r = Math.round(v * 10) / 10;
+    return (Math.abs(r - Math.round(r)) < 0.05) ? String(Math.round(r)) : r.toFixed(1);
+  }
+  function esc(s) {
+    var d = document.createElement("div");
+    d.textContent = s == null ? "" : s;
+    return d.innerHTML;
+  }
+
+  var NOTE_COLORS = ["#EDEDEC", "#DDA85C", "#7C9CF5", "#E5726B", "#95979E"];
+
+  function icon(name, size) {
+    size = size || 16;
+    var paths = {
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      back: '<path d="M15 6l-6 6 6 6"/>',
+      forward: '<path d="M9 6l6 6-6 6"/>',
+      save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+      upload: '<path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/>',
+      repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+      play: '<path d="M6 3l15 9-15 9V3z"/>',
+      pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
+      trash: '<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+      check: '<path d="M20 6L9 17l-5-5"/>',
+      x: '<path d="M18 6L6 18M6 6l12 12"/>',
+      minus: '<path d="M5 12h14"/>',
+      metronome: '<path d="M12 3l4 4-6 14H10L4 7l4-4"/><path d="M9 15h6"/><circle cx="12" cy="10" r="1"/>',
+      zoomIn: '<circle cx="10" cy="10" r="6"/><path d="M20 20l-4.3-4.3"/><path d="M10 7v6M7 10h6"/>',
+      zoomOut: '<circle cx="10" cy="10" r="6"/><path d="M20 20l-4.3-4.3"/><path d="M7 10h6"/>',
+      record: '<circle cx="12" cy="12" r="6"/>',
+      mute: '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M16 9l6 6M22 9l-6 6"/>'
+    };
+    var fill = (name === "play" || name === "pause" || name === "record") ? "currentColor" : "none";
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="' + fill + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (paths[name] || "") + "</svg>";
+  }
+
+  var app = document.getElementById("app");
+  var state = { screen: "menu", projects: [], creating: false, newName: "", confirmDeleteId: null };
+
+  function loadProjects() {
+    var raw = lsGet(LS_PROJECTS);
+    if (raw) { try { state.projects = JSON.parse(raw); } catch (e) { state.projects = []; } }
+  }
+  function persistProjects() { lsSet(LS_PROJECTS, JSON.stringify(state.projects)); }
+
+  function renderMenu() {
+    var html = '<div style="padding:20px 16px 32px;display:flex;flex-direction:column;gap:16px;overflow-y:auto;height:100%;">';
+    html += '<div style="display:flex;align-items:center;justify-content:space-between;">';
+    html += '<h1 style="font-size:22px;font-weight:600;margin:0;letter-spacing:-0.3px;">Projects</h1>';
+    if (!state.creating) {
+      html += '<button id="new-btn" class="tap icon-btn" style="width:36px;height:36px;border-radius:12px;border:1px solid #33343A;background:#1F2023;color:#DDA85C;" aria-label="New project">' + icon("plus", 18) + "</button>";
+    }
+    html += "</div>";
+
+    if (state.creating) {
+      html += '<div style="display:flex;gap:8px;background:#1F2023;border:1px solid #33343A;border-radius:12px;padding:8px;">';
+      html += '<input id="new-name-input" value="' + esc(state.newName) + '" placeholder="Project name" style="flex:1;background:transparent;border:none;color:#EDEDEC;font-size:15px;padding:6px 4px;min-width:0;" />';
+      html += '<button id="confirm-new" class="tap icon-btn" style="color:#7C9CF5;" aria-label="Confirm">' + icon("check", 20) + "</button>";
+      html += '<button id="cancel-new" class="tap icon-btn" style="color:#95979E;" aria-label="Cancel">' + icon("x", 20) + "</button>";
+      html += "</div>";
+    }
+
+    if (state.projects.length === 0 && !state.creating) {
+      html += '<div style="margin-top:40px;text-align:center;color:#6B6D74;font-size:14px;line-height:1.6;">No projects yet.<br/>Tap + to create your first one.</div>';
+    }
+
+    html += '<div style="display:flex;flex-direction:column;gap:1px;border-radius:14px;overflow:hidden;">';
+    state.projects.forEach(function (p) {
+      html += '<div style="display:flex;align-items:center;background:#1F2023;border-bottom:1px solid #18191C;">';
+      html += '<button class="tap open-project" data-id="' + esc(p.id) + '" style="flex:1;background:none;border:none;text-align:left;padding:14px;display:flex;flex-direction:column;gap:3px;min-width:0;color:inherit;">';
+      html += '<span style="font-size:15px;font-weight:500;color:#EDEDEC;">' + esc(p.name) + "</span>";
+      html += '<span style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;color:#6B6D74;letter-spacing:0.3px;">' + formatBpm(p.bpm) + " BPM · " + formatDate(p.updatedAt) + "</span>";
+      html += "</button>";
+      if (state.confirmDeleteId === p.id) {
+        html += '<button class="tap do-delete" data-id="' + esc(p.id) + '" style="background:#2E1D1C;border:none;color:#E5726B;font-size:12px;font-weight:600;padding:8px 12px;margin:0 10px;border-radius:10px;">Delete?</button>';
+      } else {
+        html += '<button class="tap ask-delete" data-id="' + esc(p.id) + '" style="background:none;border:none;color:#6B6D74;padding:10px 14px;" aria-label="Delete project">' + icon("trash", 16) + "</button>";
+      }
+      html += "</div>";
+    });
+    html += "</div></div>";
+
+    app.innerHTML = html;
+
+    var newBtn = document.getElementById("new-btn");
+    if (newBtn) newBtn.onclick = function () { state.creating = true; state.newName = ""; renderMenu(); focusNewInput(); };
+    var input = document.getElementById("new-name-input");
+    if (input) {
+      input.oninput = function (e) { state.newName = e.target.value; };
+      input.onkeydown = function (e) {
+        if (e.key === "Enter") createProject();
+        if (e.key === "Escape") { state.creating = false; renderMenu(); }
+      };
+    }
+    var confirmBtn = document.getElementById("confirm-new");
+    if (confirmBtn) confirmBtn.onclick = createProject;
+    var cancelBtn = document.getElementById("cancel-new");
+    if (cancelBtn) cancelBtn.onclick = function () { state.creating = false; state.newName = ""; renderMenu(); };
+
+    document.querySelectorAll(".open-project").forEach(function (b) {
+      b.onclick = function () { openProject(b.getAttribute("data-id")); };
+    });
+    document.querySelectorAll(".ask-delete").forEach(function (b) {
+      b.onclick = function () { state.confirmDeleteId = b.getAttribute("data-id"); renderMenu(); };
+    });
+    document.querySelectorAll(".do-delete").forEach(function (b) {
+      b.onclick = function () { deleteProject(b.getAttribute("data-id")); };
+    });
+  }
+
+  function focusNewInput() { var el = document.getElementById("new-name-input"); if (el) el.focus(); }
+
+  function createProject() {
+    var name = state.newName.trim();
+    if (!name) return;
+    var id = "p" + Date.now();
+    var meta = { id: id, name: name, bpm: 90, updatedAt: Date.now() };
+    state.projects.unshift(meta);
+    persistProjects();
+    lsSet(projectKey(id), JSON.stringify({ name: name, bpm: 90, sourceBpm: 90, lyrics: "", notes: "", loopStart: 0, loopEnd: (60 / 90) * 4, looping: false, beatsPerBar: 4, metronomeSound: "classic", metronomeVolume: 0.7 }));
+    state.creating = false;
+    state.newName = "";
+    openProject(id);
+  }
+
+  function deleteProject(id) {
+    state.projects = state.projects.filter(function (p) { return p.id !== id; });
+    persistProjects();
+    lsRemove(projectKey(id));
+    lsRemove(audioKey(id));
+    idbDeleteBlob(id);
+    state.confirmDeleteId = null;
+    renderMenu();
+  }
+
+  function updateProjectMeta(id, patch) {
+    state.projects = state.projects.map(function (p) {
+      if (p.id === id) return Object.assign({}, p, patch, { updatedAt: Date.now() });
+      return p;
+    });
+    persistProjects();
+  }
+
+  function openProject(id) { state.screen = "editor"; renderEditor(id); }
+  function backToMenu() { state.screen = "menu"; renderMenu(); }
+
+  var MIN_WINDOW = 0.5;
+  var MAX_WINDOW = 90;
+  var DEFAULT_WINDOW = 4;
+
+  function niceTimeStep(duration) {
+    var target = duration / 6;
+    var steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+    for (var i = 0; i < steps.length; i++) { if (steps[i] >= target) return steps[i]; }
+    return steps[steps.length - 1];
+  }
+
+  function detectBpm(blob) {
+    return blob.arrayBuffer().then(function (buf) {
+      return new Promise(function (resolve, reject) {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) { reject(new Error("no-ctx")); return; }
+        var ctx = new Ctx();
+        ctx.decodeAudioData(buf.slice(0), function (audioBuffer) {
+          try {
+            var data = audioBuffer.getChannelData(0);
+            var sr = audioBuffer.sampleRate;
+            var windowSize = Math.max(1, Math.floor(sr * 0.01));
+            var envLen = Math.floor(data.length / windowSize);
+            var env = new Float32Array(envLen);
+            for (var i = 0; i < envLen; i++) {
+              var sum = 0, start = i * windowSize;
+              for (var j = 0; j < windowSize; j++) { var v = data[start + j] || 0; sum += v * v; }
+              env[i] = Math.sqrt(sum / windowSize);
+            }
+            var envSr = sr / windowSize;
+            var maxVal = 0;
+            for (i = 0; i < env.length; i++) if (env[i] > maxVal) maxVal = env[i];
+            var minSpacing = Math.max(1, Math.floor(envSr * 60 / 220));
+            var peaks = [];
+            var threshold = 0.85;
+            while (peaks.length < 30 && threshold > 0.1) {
+              peaks = [];
+              var k = 0;
+              var thr = maxVal * threshold;
+              while (k < env.length) {
+                if (env[k] > thr) { peaks.push(k); k += minSpacing; } else { k++; }
+              }
+              threshold -= 0.05;
+            }
+            var counts = {};
+            var sums = {};
+            for (i = 0; i < peaks.length; i++) {
+              for (var jx = i + 1; jx < Math.min(i + 10, peaks.length); jx++) {
+                var intervalSec = (peaks[jx] - peaks[i]) / envSr;
+                if (intervalSec <= 0) continue;
+                var bpmVal = 60 / intervalSec;
+                while (bpmVal < 80) bpmVal *= 2;
+                while (bpmVal > 180) bpmVal /= 2;
+                var r = Math.round(bpmVal);
+                counts[r] = (counts[r] || 0) + 1;
+                sums[r] = (sums[r] || 0) + bpmVal;
+              }
+            }
+            var best = 120, bestCount = 0;
+            for (var kk in counts) { if (counts[kk] > bestCount) { bestCount = counts[kk]; best = parseInt(kk, 10); } }
+            var refined = bestCount ? (sums[best] / counts[best]) : best;
+            refined = Math.round(refined * 10) / 10;
+            ctx.close();
+            resolve(refined);
+          } catch (err) { ctx.close(); reject(err); }
+        }, function (err) { ctx.close(); reject(err); });
+      });
+    });
+  }
+
+  function renderEditor(id) {
+    var raw = lsGet(projectKey(id));
+    var data = { name: "Untitled", bpm: 90, sourceBpm: 90, lyrics: "", notes: "", loopStart: 0, loopEnd: (60 / 90) * 4, looping: false, beatsPerBar: 4, metronomeSound: "classic", metronomeVolume: 0.7 };
+    if (raw) { try { data = Object.assign(data, JSON.parse(raw)); } catch (e) {} }
+    if (!data.sourceBpm) data.sourceBpm = data.bpm;
+    if (!data.beatsPerBar) data.beatsPerBar = 4;
+    if (!data.metronomeSound) data.metronomeSound = "classic";
+    if (data.metronomeVolume == null) data.metronomeVolume = 0.7;
+
+    var ed = {
+      id: id, name: data.name, bpm: data.bpm, sourceBpm: data.sourceBpm, lyrics: data.lyrics, notes: data.notes,
+      beatsPerBar: data.beatsPerBar, metronomeSound: data.metronomeSound, metronomeVolume: data.metronomeVolume,
+      loopStart: data.loopStart, loopEnd: data.loopEnd, looping: data.looping,
+      objectUrl: null, currentBlob: null, duration: 0, currentTime: 0, isPlaying: false,
+      dragging: null, saveTimer: null, windowStart: 0, windowSeconds: DEFAULT_WINDOW,
+      metronome: false, audioCtx: null, mediaSource: null, loopGain: null, loopWatchRAF: null, nextClickMediaTime: null, schedulerTimer: null, pointers: {}, pinch: null, pan: null, moveAnchor: null, lastTapTime: 0, lastTapX: 0,
+      recordMode: false, scrollSpeed: 40, selRange: null, scrollRAF: null,
+      editBuffer: null, trimStart: 0, trimEnd: 0, trimUndoBlob: null, editDragging: null, editPreviewing: false,
+      editWindowStart: 0, editWindowSeconds: 0, editPointers: {}, editPinch: null, editPan: null
+    };
+
+    var html = '<div style="display:flex;flex-direction:column;height:100vh;height:var(--app-height, 100vh);overflow:hidden;position:relative;">';
+    html += '<audio id="ed-audio" preload="metadata"></audio>';
+
+    html += '<div style="display:flex;align-items:center;gap:10px;padding:12px 12px 8px;border-bottom:1px solid #2A2B2F;">';
+    html += '<button id="ed-back" class="tap icon-btn" aria-label="Back">' + icon("back", 20) + "</button>";
+    html += '<input id="ed-name" value="' + esc(ed.name) + '" style="flex:1;background:none;border:none;color:#EDEDEC;font-size:16px;font-weight:600;padding:4px 2px;min-width:0;" />';
+    html += '<button id="ed-save" class="tap" style="display:flex;align-items:center;gap:6px;background:#1F2023;border:1px solid #33343A;color:#7C9CF5;font-size:13px;font-weight:600;padding:8px 12px;border-radius:12px;white-space:nowrap;">' + icon("save", 15) + "Save &amp; exit</button>";
+    html += "</div>";
+
+    html += '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #2A2B2F;flex-wrap:wrap;">';
+    html += '<div style="display:flex;align-items:center;gap:6px;background:#1F2023;border:1px solid #33343A;border-radius:12px;padding:4px 6px;">';
+    html += '<button id="bpm-minus" class="tap icon-btn" aria-label="Decrease BPM">' + icon("minus", 14) + "</button>";
+    html += '<span id="bpm-value" style="font-family:\'IBM Plex Mono\',monospace;font-size:15px;font-weight:600;color:#DDA85C;min-width:54px;text-align:center;font-variant-numeric:tabular-nums;">' + ed.bpm + " BPM</span>";
+    html += '<button id="bpm-plus" class="tap icon-btn" aria-label="Increase BPM">' + icon("plus", 14) + "</button>";
+    html += "</div>";
+    html += '<button id="bpm-auto" class="tap" style="font-size:11px;font-weight:600;letter-spacing:0.3px;padding:8px 10px;border-radius:12px;background:#1F2023;border:1px solid #33343A;color:#95979E;">AUTO</button>';
+    html += '<button id="loop-toggle" class="tap" style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;padding:8px 10px;border-radius:12px;' + (ed.looping ? "background:#332C1E;border:1px solid #DDA85C;color:#DDA85C;" : "background:#1F2023;border:1px solid #33343A;color:#95979E;") + '">' + icon("repeat", 14) + "Loop</button>";
+    html += '<label id="ed-audio-label" for="ed-file" class="tap" style="margin-left:auto;display:flex;align-items:center;gap:6px;background:#1F2023;border:1px solid #33343A;color:#95979E;font-size:13px;font-weight:500;padding:8px 10px;border-radius:12px;">' + icon("upload", 14) + '<span id="ed-audio-label-text">Audio</span></label>';
+    html += '<input id="ed-file" type="file" accept="audio/*,video/*" class="hidden-file" />';
+    html += "</div>";
+
+    html += '<div id="ed-notice" style="display:none;padding:6px 12px;font-size:12px;color:#DDA85C;background:#2A2419;"></div>';
+
+    html += '<div id="timeline-section" style="padding:10px 12px 12px;border-bottom:1px solid #2A2B2F;display:flex;flex-direction:column;gap:8px;">';
+    html += '<div id="ed-timeline-empty" style="height:96px;border-radius:12px;border:1px dashed #33343A;display:flex;align-items:center;justify-content:center;color:#6B6D74;font-size:13px;">Upload an audio or video file to see the timeline</div>';
+    html += '<div id="ed-timelines" style="display:none;flex-direction:column;gap:6px;">';
+
+    html += '<div style="display:flex;align-items:center;justify-content:space-between;">';
+    html += '<div style="display:flex;align-items:center;gap:6px;">';
+    html += '<span id="ed-beat-pulse" style="width:8px;height:8px;border-radius:50%;background:#33343A;transition:background 60ms,transform 60ms;"></span>';
+    html += '<span style="font-size:11px;color:#6B6D74;">Loop (beats)</span>';
+    html += "</div>";
+    html += '<div style="display:flex;align-items:center;gap:8px;">';
+    html += '<span id="ed-window-label" style="font-family:\'IBM Plex Mono\',monospace;font-size:11px;color:#6B6D74;"></span>';
+    html += '<button id="ed-zoom-out" class="tap icon-btn" style="padding:2px;" aria-label="Zoom out">' + icon("zoomOut", 14) + "</button>";
+    html += '<button id="ed-zoom-in" class="tap icon-btn" style="padding:2px;" aria-label="Zoom in">' + icon("zoomIn", 14) + "</button>";
+    html += "</div></div>";
+    html += '<div id="ed-loop-timeline" style="position:relative;height:60px;border-radius:12px;background:#1F2023;border:1px solid #33343A;overflow:hidden;touch-action:none;">';
+    html += '<div id="ed-loop-region" style="position:absolute;top:0;bottom:0;background:#DDA85C22;"></div>';
+    html += '<div id="ed-loop-start-marker" style="position:absolute;top:0;bottom:0;width:3px;background:#DDA85C;transform:translateX(-50%);left:0;"></div>';
+    html += '<div id="ed-loop-end-marker" style="position:absolute;top:0;bottom:0;width:3px;background:#DDA85C;transform:translateX(-50%);left:0;"></div>';
+    html += '<div id="ed-beats" style="position:absolute;inset:0;"></div>';
+    html += '<div id="ed-loop-playhead" style="position:absolute;top:0;bottom:0;width:2px;background:#7C9CF566;left:0;transform:translateX(-50%);display:none;"></div>';
+    html += "</div>";
+
+    html += '<div style="display:flex;align-items:center;justify-content:space-between;">';
+    html += '<span style="font-size:11px;color:#6B6D74;">Playback</span>';
+    html += '<div style="display:flex;align-items:center;gap:8px;">';
+    html += '<button id="audio-undo-btn" class="tap" disabled style="font-size:11px;padding:5px 9px;border-radius:10px;border:1px solid #33343A;background:#1F2023;color:#4E4F55;opacity:0.6;">Undo trim</button>';
+    html += '<button id="audio-edit-btn" class="tap" style="font-size:11px;padding:5px 9px;border-radius:10px;border:1px solid #33343A;background:#1F2023;color:#95979E;">Edit</button>';
+    html += "</div></div>";
+    html += '<div id="ed-scrub-timeline" style="position:relative;height:40px;border-radius:12px;background:#1F2023;border:1px solid #33343A;overflow:hidden;touch-action:none;">';
+    html += '<div id="ed-scrub-fill" style="position:absolute;top:0;bottom:0;left:0;width:0;background:#7C9CF522;"></div>';
+    html += '<div id="ed-scrub-window" style="position:absolute;top:0;bottom:0;border-left:1px solid #DDA85C88;border-right:1px solid #DDA85C88;background:#DDA85C11;"></div>';
+    html += '<div id="ed-scrub-ticks" style="position:absolute;inset:0;pointer-events:none;"></div>';
+    html += '<div id="ed-scrub-playhead" style="position:absolute;top:0;bottom:0;width:2px;background:#7C9CF5;left:0;transform:translateX(-50%);"></div>';
+    html += "</div>";
+    html += "</div>";
+
+    html += '<div id="record-overlay" style="display:none;position:fixed;inset:0;background:#18191C;z-index:30;flex-direction:column;">';
+    html += '<div style="display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid #2A2B2F;">';
+    html += '<button id="record-close" class="tap" style="display:flex;align-items:center;gap:6px;background:#1F2023;border:1px solid #33343A;color:#E5726B;font-size:13px;font-weight:600;padding:8px 12px;border-radius:12px;">' + icon("x", 15) + "Exit record mode</button>";
+    html += '<span style="margin-left:auto;font-size:12px;color:#6B6D74;">Use “Select text” below, then drag to choose a range</span>';
+    html += "</div>";
+    html += '<div id="record-lyrics-view" style="flex:1;width:100%;overflow:auto;background:#18191C;color:#EDEDEC;font-family:\'Inter\',-apple-system,sans-serif;font-size:16px;line-height:1.7;padding:16px;white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text;"></div>';
+    html += '<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-top:1px solid #2A2B2F;background:#1B1C1F;">';
+    html += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">';
+    html += '<button id="rec-select" class="tap" style="font-size:12px;padding:8px 10px;border-radius:12px;border:1px solid #33343A;background:#1F2023;color:#95979E;">Select text</button>';
+    html += '<div style="display:flex;align-items:center;gap:6px;">';
+    html += '<span style="font-size:11px;color:#6B6D74;">Speed</span>';
+    html += '<button id="rec-speed-minus" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;">' + icon("minus", 12) + "</button>";
+    html += '<span id="rec-speed-value" style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;min-width:28px;text-align:center;">40</span>';
+    html += '<button id="rec-speed-plus" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;">' + icon("plus", 12) + "</button>";
+    html += "</div>";
+    html += '<button id="rec-mute" class="tap" style="margin-left:auto;display:flex;align-items:center;gap:6px;border:1px solid #33343A;border-radius:12px;color:#95979E;background:#1F2023;font-size:12px;padding:8px 10px;">' + icon("mute", 14) + "Mute</button>";
+    html += "</div>";
+    html += '<div style="display:flex;align-items:center;justify-content:center;gap:12px;">';
+    html += '<span id="record-time" style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;color:#6B6D74;min-width:74px;text-align:right;">0:00 / 0:00</span>';
+    html += '<button id="record-playpause" class="tap" style="width:56px;height:56px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#7C9CF5;color:#132038;">' + icon("play", 22) + "</button>";
+    html += '<span style="min-width:74px;"></span>';
+    html += "</div></div></div>";
+
+    html += '<div id="audio-edit-overlay" style="display:none;position:fixed;inset:0;background:#18191C;z-index:35;flex-direction:column;">';
+    html += '<div style="display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid #2A2B2F;">';
+    html += '<button id="edit-cancel" class="tap icon-btn" aria-label="Cancel">' + icon("x", 18) + "</button>";
+    html += '<span style="font-size:14px;font-weight:600;">Edit audio</span>';
+    html += '<button id="edit-apply" class="tap" style="margin-left:auto;display:flex;align-items:center;gap:6px;background:#7C9CF5;border:none;color:#132038;font-size:13px;font-weight:600;padding:8px 12px;border-radius:12px;">' + icon("check", 15) + "Apply trim</button>";
+    html += "</div>";
+    html += '<div style="flex:1;display:flex;flex-direction:column;gap:16px;padding:16px;overflow:auto;">';
+    html += '<div id="edit-status" style="font-size:13px;color:#6B6D74;">Loading waveform\u2026</div>';
+    html += '<div id="edit-zoom-row" style="display:none;align-items:center;justify-content:space-between;">';
+    html += '<span id="edit-window-label" style="font-family:\'IBM Plex Mono\',monospace;font-size:11px;color:#6B6D74;"></span>';
+    html += '<div style="display:flex;align-items:center;gap:8px;">';
+    html += '<button id="edit-zoom-out" class="tap icon-btn" style="padding:2px;" aria-label="Zoom out">' + icon("zoomOut", 14) + "</button>";
+    html += '<button id="edit-zoom-in" class="tap icon-btn" style="padding:2px;" aria-label="Zoom in">' + icon("zoomIn", 14) + "</button>";
+    html += '<button id="edit-zoom-fit" class="tap" style="font-size:11px;padding:4px 8px;border-radius:8px;border:1px solid #33343A;background:#1F2023;color:#95979E;">Fit</button>';
+    html += "</div></div>";
+    html += '<div id="edit-wave-wrap" style="position:relative;height:140px;border-radius:12px;background:#1F2023;border:1px solid #33343A;overflow:hidden;touch-action:none;display:none;">';
+    html += '<canvas id="edit-waveform-canvas" style="width:100%;height:100%;display:block;"></canvas>';
+    html += '<div id="edit-ticks" style="position:absolute;inset:0;pointer-events:none;"></div>';
+    html += '<div id="edit-dim-left" style="position:absolute;top:0;bottom:0;left:0;width:0;background:#18191Ccc;"></div>';
+    html += '<div id="edit-dim-right" style="position:absolute;top:0;bottom:0;right:0;width:0;background:#18191Ccc;"></div>';
+    html += '<div id="edit-handle-start" style="position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;left:0;cursor:ew-resize;"><div style="position:absolute;top:0;bottom:0;left:7px;width:3px;background:#7C9CF5;"></div></div>';
+    html += '<div id="edit-handle-end" style="position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;left:100%;cursor:ew-resize;"><div style="position:absolute;top:0;bottom:0;left:7px;width:3px;background:#7C9CF5;"></div></div>';
+    html += "</div>";
+    html += '<div id="edit-times" style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;color:#95979E;display:none;justify-content:space-between;"><span id="edit-start-label">0:00</span><span id="edit-kept-label">3:07 kept</span><span id="edit-end-label">3:07</span></div>';
+    html += '<div id="edit-preview-row" style="display:none;align-items:center;justify-content:center;gap:12px;">';
+    html += '<button id="edit-preview-btn" class="tap" style="width:48px;height:48px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#7C9CF5;color:#132038;">' + icon("play", 18) + "</button>";
+    html += '<span style="font-size:12px;color:#6B6D74;">Preview selection</span>';
+    html += "</div></div></div>";
+
+    html += '<textarea id="ed-lyrics" placeholder="Start writing..." spellcheck="false" style="flex:1;width:100%;background:#18191C;border:none;color:#EDEDEC;font-family:\'Inter\',-apple-system,sans-serif;font-size:16px;line-height:1.7;padding:16px 16px calc(84px + env(safe-area-inset-bottom));resize:none;">' + esc(ed.lyrics) + "</textarea>";
+
+    html += '<div style="position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:12px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #2A2B2F;background:#1B1C1F;z-index:12;">';
+    html += '<span id="ed-time" style="font-family:\'IBM Plex Mono\',monospace;font-size:12px;color:#6B6D74;min-width:74px;text-align:right;font-variant-numeric:tabular-nums;">0:00 / 0:00</span>';
+    html += '<button id="metro-toggle" class="tap icon-btn" style="width:38px;height:38px;border-radius:50%;border:1px solid #33343A;color:#95979E;" aria-label="Metronome">' + icon("metronome", 15) + "</button>";
+    html += '<button id="ed-playpause" class="tap" style="width:56px;height:56px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#2A2B2F;color:#6B6D74;" aria-label="Play">' + icon("play", 22) + "</button>";
+    html += '<button id="record-toggle" class="tap icon-btn" style="width:38px;height:38px;border-radius:50%;border:1px solid #33343A;color:#95979E;" aria-label="Record mode">' + icon("record", 15) + "</button>";
+    html += '<span style="min-width:74px;"></span>';
+    html += "</div>";
+
+    html += '<div id="metro-backdrop" style="position:fixed;inset:0;background:#00000066;opacity:0;pointer-events:none;transition:opacity 180ms;z-index:38;"></div>';
+    html += '<div id="metro-panel" style="position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));background:#1D1E22;border:1px solid #33343A;border-radius:16px;padding:16px;z-index:39;opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity 180ms,transform 180ms;">';
+    html += '<div style="display:flex;align-items:center;margin-bottom:14px;"><span style="font-size:14px;font-weight:600;">Metronome</span><button id="metro-close" class="tap icon-btn" style="margin-left:auto;">' + icon("x", 16) + "</button></div>";
+
+    html += '<div style="margin-bottom:14px;"><div style="font-size:11px;color:#6B6D74;margin-bottom:8px;">Sound</div><div style="display:flex;gap:6px;flex-wrap:wrap;">';
+    ["classic", "wood", "digital", "smooth"].forEach(function (s) {
+      html += '<button class="tap metro-sound-btn" data-sound="' + s + '" style="flex:1;min-width:70px;font-size:12px;padding:8px 6px;border-radius:10px;border:1px solid #33343A;background:#1F2023;color:#95979E;text-transform:capitalize;">' + s + "</button>";
+    });
+    html += "</div></div>";
+
+    html += '<div style="margin-bottom:14px;"><div style="display:flex;justify-content:space-between;font-size:11px;color:#6B6D74;margin-bottom:8px;"><span>Volume</span><span id="metro-volume-value">70%</span></div>';
+    html += '<input id="metro-volume-slider" type="range" min="0" max="100" value="70" style="width:100%;accent-color:#7C9CF5;" />';
+    html += "</div>";
+
+    html += '<div><div style="font-size:11px;color:#6B6D74;margin-bottom:8px;">Rhythm</div><div style="display:flex;gap:6px;">';
+    var rhythmHints = { 4: "TIK tik tik tik", 3: "TIK tik tik", 2: "TIK tik", 1: "TIK TIK TIK TIK" };
+    [4, 3, 2, 1].forEach(function (n) {
+      html += '<button class="tap metro-rhythm-btn" data-beats="' + n + '" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;font-weight:600;padding:8px 4px;border-radius:10px;border:1px solid #33343A;background:#1F2023;color:#95979E;">';
+      html += "<span>" + n + "</span><span style=\"font-size:9px;font-weight:400;color:#6B6D74;white-space:nowrap;\">" + rhythmHints[n] + "</span></button>";
+    });
+    html += "</div></div></div>";
+
+    html += '<button id="notes-tab" class="tap" style="position:fixed;top:50%;right:0;transform:translateY(-50%);width:26px;height:52px;background:#1F2023;border:1px solid #33343A;border-right:none;border-radius:12px 0 0 8px;color:#95979E;display:flex;align-items:center;justify-content:center;z-index:20;">' + icon("back", 15) + "</button>";
+    html += '<div id="notes-backdrop" style="position:fixed;inset:0;background:#00000066;opacity:0;pointer-events:none;transition:opacity 200ms;z-index:15;"></div>';
+    html += '<div id="notes-panel" style="position:fixed;top:0;right:0;bottom:0;width:82vw;max-width:340px;background:#1D1E22;border-left:1px solid #33343A;transform:translateX(100%);transition:transform 220ms ease;z-index:21;display:flex;flex-direction:column;">';
+    html += '<div style="display:flex;align-items:center;gap:6px;padding:10px;border-bottom:1px solid #2A2B2F;flex-wrap:wrap;">';
+    html += '<span style="font-size:13px;font-weight:600;margin-right:auto;">Notes</span>';
+    html += '<button id="note-bold" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;font-weight:700;width:28px;height:28px;">B</button>';
+    html += '<button id="note-italic" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;font-style:italic;width:28px;height:28px;">i</button>';
+    html += '<button id="note-size-minus" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;font-size:10px;width:28px;height:28px;">A-</button>';
+    html += '<button id="note-size-plus" class="tap icon-btn" style="border:1px solid #33343A;border-radius:10px;font-size:14px;width:28px;height:28px;">A+</button>';
+    html += '<div style="display:flex;gap:4px;">';
+    for (var ci = 0; ci < NOTE_COLORS.length; ci++) {
+      html += '<button class="tap note-color" data-color="' + NOTE_COLORS[ci] + '" style="width:20px;height:20px;border-radius:50%;border:1px solid #33343A;background:' + NOTE_COLORS[ci] + ';padding:0;"></button>';
+    }
+    html += "</div></div>";
+    html += '<div id="notes-content" contenteditable="true" style="flex:1;overflow:auto;padding:14px;font-size:15px;line-height:1.6;outline:none;">' + (ed.notes || "") + "</div>";
+    html += "</div>";
+
+    html += "</div>";
+
+    app.innerHTML = html;
+    wireEditor(ed);
+    loadStoredAudio(ed);
+  }
+
+  function loadStoredAudio(ed) {
+    idbGetBlob(ed.id).then(function (blob) {
+      if (blob) { if (typeof ed.activateLocal === "function") ed.activateLocal(blob); return; }
+      var legacy = lsGet(audioKey(ed.id));
+      if (!legacy) return;
+      fetch(legacy).then(function (r) { return r.blob(); }).then(function (blob) {
+        if (typeof ed.activateLocal === "function") ed.activateLocal(blob);
+        idbSetBlob(ed.id, blob);
+        lsRemove(audioKey(ed.id));
+      }).catch(function () {});
+    });
+  }
+
+  function wireEditor(ed) {
+    var audio = document.getElementById("ed-audio");
+    var timelineSection = document.getElementById("timeline-section");
+    var timelinesWrap = document.getElementById("ed-timelines");
+    var timelineEmpty = document.getElementById("ed-timeline-empty");
+    var loopTimeline = document.getElementById("ed-loop-timeline");
+    var loopRegion = document.getElementById("ed-loop-region");
+    var loopStartMarker = document.getElementById("ed-loop-start-marker");
+    var loopEndMarker = document.getElementById("ed-loop-end-marker");
+    var beatsWrap = document.getElementById("ed-beats");
+    var loopPlayhead = document.getElementById("ed-loop-playhead");
+    var beatPulse = document.getElementById("ed-beat-pulse");
+    var windowLabel = document.getElementById("ed-window-label");
+    var zoomOutBtn = document.getElementById("ed-zoom-out");
+    var zoomInBtn = document.getElementById("ed-zoom-in");
+    var scrubTimeline = document.getElementById("ed-scrub-timeline");
+    var scrubFill = document.getElementById("ed-scrub-fill");
+    var scrubWindow = document.getElementById("ed-scrub-window");
+    var scrubTicks = document.getElementById("ed-scrub-ticks");
+    var scrubPlayhead = document.getElementById("ed-scrub-playhead");
+    var timeLabel = document.getElementById("ed-time");
+    var playBtn = document.getElementById("ed-playpause");
+    var nameInput = document.getElementById("ed-name");
+    var bpmValue = document.getElementById("bpm-value");
+    var bpmAutoBtn = document.getElementById("bpm-auto");
+    var loopToggle = document.getElementById("loop-toggle");
+    var metroToggle = document.getElementById("metro-toggle");
+    var metroBackdrop = document.getElementById("metro-backdrop");
+    var metroPanel = document.getElementById("metro-panel");
+    var metroClose = document.getElementById("metro-close");
+    var metroVolumeSlider = document.getElementById("metro-volume-slider");
+    var metroVolumeValue = document.getElementById("metro-volume-value");
+    var fileInput = document.getElementById("ed-file");
+    var audioLabel = document.getElementById("ed-audio-label");
+    var audioLabelText = document.getElementById("ed-audio-label-text");
+    var notice = document.getElementById("ed-notice");
+    var lyricsArea = document.getElementById("ed-lyrics");
+    var recordToggle = document.getElementById("record-toggle");
+    var recordOverlay = document.getElementById("record-overlay");
+    var recordClose = document.getElementById("record-close");
+    var recordLyricsView = document.getElementById("record-lyrics-view");
+    var recordPlayBtn = document.getElementById("record-playpause");
+    var recordTimeLabel = document.getElementById("record-time");
+    var recSelectBtn = document.getElementById("rec-select");
+    var recSpeedMinus = document.getElementById("rec-speed-minus");
+    var recSpeedPlus = document.getElementById("rec-speed-plus");
+    var recSpeedValue = document.getElementById("rec-speed-value");
+    var recMuteBtn = document.getElementById("rec-mute");
+    var notesTab = document.getElementById("notes-tab");
+    var notesPanel = document.getElementById("notes-panel");
+    var notesBackdrop = document.getElementById("notes-backdrop");
+    var notesContent = document.getElementById("notes-content");
+    var audioEditBtn = document.getElementById("audio-edit-btn");
+    var audioUndoBtn = document.getElementById("audio-undo-btn");
+    var editOverlay = document.getElementById("audio-edit-overlay");
+    var editCancelBtn = document.getElementById("edit-cancel");
+    var editApplyBtn = document.getElementById("edit-apply");
+    var editStatus = document.getElementById("edit-status");
+    var editZoomRow = document.getElementById("edit-zoom-row");
+    var editWindowLabel = document.getElementById("edit-window-label");
+    var editZoomOutBtn = document.getElementById("edit-zoom-out");
+    var editZoomInBtn = document.getElementById("edit-zoom-in");
+    var editZoomFitBtn = document.getElementById("edit-zoom-fit");
+    var editTicks = document.getElementById("edit-ticks");
+    var editWaveWrap = document.getElementById("edit-wave-wrap");
+    var editCanvas = document.getElementById("edit-waveform-canvas");
+    var editDimLeft = document.getElementById("edit-dim-left");
+    var editDimRight = document.getElementById("edit-dim-right");
+    var editHandleStart = document.getElementById("edit-handle-start");
+    var editHandleEnd = document.getElementById("edit-handle-end");
+    var editTimes = document.getElementById("edit-times");
+    var editStartLabel = document.getElementById("edit-start-label");
+    var editEndLabel = document.getElementById("edit-end-label");
+    var editKeptLabel = document.getElementById("edit-kept-label");
+    var editPreviewRow = document.getElementById("edit-preview-row");
+    var editPreviewBtn = document.getElementById("edit-preview-btn");
+
+    function beatInterval() { return 60 / Math.max(ed.bpm, 1); }
+    function windowSpan() { return Math.min(ed.windowSeconds, ed.duration || ed.windowSeconds); }
+    function maxWindowStart() { return Math.max(ed.duration - windowSpan(), 0); }
+
+    function scheduleSave() {
+      clearTimeout(ed.saveTimer);
+      ed.saveTimer = setTimeout(function () {
+        lsSet(projectKey(ed.id), JSON.stringify({
+          name: ed.name, bpm: ed.bpm, sourceBpm: ed.sourceBpm, lyrics: ed.lyrics, notes: ed.notes,
+          loopStart: ed.loopStart, loopEnd: ed.loopEnd, looping: ed.looping,
+          beatsPerBar: ed.beatsPerBar, metronomeSound: ed.metronomeSound, metronomeVolume: ed.metronomeVolume
+        }));
+        updateProjectMeta(ed.id, { name: ed.name, bpm: ed.bpm });
+      }, 700);
+    }
+
+    function setWindowStart(t) {
+      ed.windowStart = Math.min(Math.max(t, 0), maxWindowStart());
+      renderBeats();
+      updateLoopRegion();
+      updateLoopPlayhead();
+      updateScrubWindowMarker();
+      windowLabel.textContent = formatTime(ed.windowStart) + "\u2013" + formatTime(ed.windowStart + windowSpan());
+    }
+
+    function setWindowSeconds(sec, centerTime) {
+      var clamped = Math.min(Math.max(sec, MIN_WINDOW), Math.min(MAX_WINDOW, ed.duration || MAX_WINDOW));
+      ed.windowSeconds = clamped;
+      if (centerTime == null) centerTime = ed.windowStart + windowSpan() / 2;
+      setWindowStart(centerTime - windowSpan() / 2);
+    }
+
+    function beatLabelStep() {
+      var visibleBars = windowSpan() / beatInterval() / ed.beatsPerBar;
+      var steps = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+      var target = 6;
+      for (var i = 0; i < steps.length; i++) { if (visibleBars / steps[i] <= target) return steps[i]; }
+      return steps[steps.length - 1];
+    }
+
+    function renderBeats() {
+      if (!ed.duration) { beatsWrap.innerHTML = ""; return; }
+      var interval = beatInterval();
+      var span = windowSpan();
+      var barLabelStep = beatLabelStep();
+      var startBeatIndex = Math.max(Math.floor(ed.windowStart / interval) - 1, 0);
+      var endTime = ed.windowStart + span;
+      var html = "";
+      for (var i = startBeatIndex; ; i++) {
+        var t = i * interval;
+        if (t > endTime + interval) break;
+        var bar = i % ed.beatsPerBar === 0;
+        var barIndex = i / ed.beatsPerBar;
+        var numbered = bar && (barIndex % barLabelStep === 0);
+        var pct = ((t - ed.windowStart) / span) * 100;
+        if (pct >= -5 && pct <= 105) {
+          html += '<div style="position:absolute;left:' + pct + '%;top:' + (numbered ? 16 : (bar ? 6 : 16)) + 'px;bottom:6px;width:' + (bar ? 2 : 1) + 'px;transform:translateX(-50%);background:' + (bar ? "#6B6D74" : "#33343A") + ';"></div>';
+          if (numbered) {
+            html += '<span style="position:absolute;left:' + pct + '%;top:2px;transform:translateX(-50%);font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#6B6D74;white-space:nowrap;">' + (barIndex + 1) + "</span>";
+          }
+        }
+        if (t > endTime) break;
+      }
+      beatsWrap.innerHTML = html;
+    }
+
+    function renderScrubTicks() {
+      if (!ed.duration) { scrubTicks.innerHTML = ""; return; }
+      var step = niceTimeStep(ed.duration);
+      var html = "";
+      for (var t = 0; t <= ed.duration; t += step) {
+        var pct = (t / ed.duration) * 100;
+        html += '<div style="position:absolute;left:' + pct + '%;top:16px;bottom:2px;width:1px;transform:translateX(-50%);background:#33343A;"></div>';
+        html += '<span style="position:absolute;left:' + pct + '%;top:2px;transform:translateX(-50%);font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#6B6D74;white-space:nowrap;">' + formatTime(t) + "</span>";
+      }
+      scrubTicks.innerHTML = html;
+    }
+
+    function updateLoopRegion() {
+      var span = windowSpan();
+      if (!span) return;
+      var s = ((ed.loopStart - ed.windowStart) / span) * 100;
+      var e = ((ed.loopEnd - ed.windowStart) / span) * 100;
+      var sc = Math.min(Math.max(s, -2), 102);
+      var ec = Math.min(Math.max(e, -2), 102);
+      loopRegion.style.left = sc + "%";
+      loopRegion.style.width = Math.max(ec - sc, 0) + "%";
+      loopStartMarker.style.left = sc + "%";
+      loopEndMarker.style.left = ec + "%";
+    }
+
+    function updateLoopPlayhead() {
+      var span = windowSpan();
+      var pct = ((ed.currentTime - ed.windowStart) / span) * 100;
+      if (pct < 0 || pct > 100) { loopPlayhead.style.display = "none"; return; }
+      loopPlayhead.style.display = "";
+      loopPlayhead.style.left = pct + "%";
+    }
+
+    function updateScrubWindowMarker() {
+      if (!ed.duration) return;
+      var s = (ed.windowStart / ed.duration) * 100;
+      var w = (windowSpan() / ed.duration) * 100;
+      scrubWindow.style.left = s + "%";
+      scrubWindow.style.width = w + "%";
+    }
+
+    function updateScrub() {
+      var pct = ed.duration ? (ed.currentTime / ed.duration) * 100 : 0;
+      scrubPlayhead.style.left = pct + "%";
+      scrubFill.style.width = pct + "%";
+      var txt = formatTime(ed.currentTime) + " / " + formatTime(ed.duration);
+      timeLabel.textContent = txt;
+      recordTimeLabel.textContent = txt;
+    }
+
+    function snapToBeat(t) {
+      var interval = beatInterval();
+      if (!interval) return t;
+      var snapped = Math.round(t / interval) * interval;
+      return Math.min(Math.max(snapped, 0), ed.duration || snapped);
+    }
+
+    function timeFromLoopX(clientX) {
+      var rect = loopTimeline.getBoundingClientRect();
+      var frac = (clientX - rect.left) / rect.width;
+      return ed.windowStart + frac * windowSpan();
+    }
+    function timeFromScrubX(clientX) {
+      var rect = scrubTimeline.getBoundingClientRect();
+      var frac = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+      return frac * ed.duration;
+    }
+
+    function ensureAudioCtx() {
+      if (!ed.audioCtx) {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) {
+          ed.audioCtx = new Ctx();
+          try {
+            ed.mediaSource = ed.audioCtx.createMediaElementSource(audio);
+            ed.loopGain = ed.audioCtx.createGain();
+            ed.mediaSource.connect(ed.loopGain);
+            ed.loopGain.connect(ed.audioCtx.destination);
+          } catch (e) { ed.loopGain = null; }
+        }
+      }
+      return ed.audioCtx;
+    }
+    var editNoiseBuffer = null;
+    function getNoiseBuffer(ctx) {
+      if (editNoiseBuffer && editNoiseBuffer.sampleRate === ctx.sampleRate) return editNoiseBuffer;
+      var len = Math.floor(ctx.sampleRate * 0.05);
+      var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      var data = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      editNoiseBuffer = buf;
+      return buf;
+    }
+    function playClickAt(ctx, when, strong) {
+      var style = ed.metronomeSound || "classic";
+      var vol = (ed.metronomeVolume != null ? ed.metronomeVolume : 0.7) * 0.85;
+      var gain = ctx.createGain();
+      gain.connect(ctx.destination);
+      if (style === "wood") {
+        var src = ctx.createBufferSource();
+        src.buffer = getNoiseBuffer(ctx);
+        var filter = ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = strong ? 1300 : 850;
+        filter.Q.value = 5;
+        src.connect(filter); filter.connect(gain);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.exponentialRampToValueAtTime(vol, when + 0.002);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.03);
+        src.start(when); src.stop(when + 0.04);
+      } else {
+        var osc = ctx.createOscillator();
+        var type, freqStrong, freqWeak, attack, release;
+        if (style === "digital") { type = "square"; freqStrong = 2000; freqWeak = 1300; attack = 0.001; release = 0.025; }
+        else if (style === "smooth") { type = "sine"; freqStrong = 800; freqWeak = 500; attack = 0.006; release = 0.09; }
+        else { type = "sine"; freqStrong = 1500; freqWeak = 950; attack = 0.002; release = 0.05; }
+        osc.type = type;
+        osc.frequency.value = strong ? freqStrong : freqWeak;
+        osc.connect(gain);
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.exponentialRampToValueAtTime(vol, when + attack);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + attack + release);
+        osc.start(when); osc.stop(when + attack + release + 0.01);
+      }
+    }
+    function flashPulse(strong) {
+      beatPulse.style.background = strong ? "#DDA85C" : "#7C9CF5";
+      beatPulse.style.transform = "scale(1.5)";
+      setTimeout(function () { beatPulse.style.background = "#33343A"; beatPulse.style.transform = "scale(1)"; }, 90);
+    }
+
+    var SCHEDULE_AHEAD = 0.15;
+    var SCHEDULER_INTERVAL = 25;
+
+    function schedulerTick() {
+      if (!ed.isPlaying) return;
+      var ctx = ensureAudioCtx();
+      if (!ctx) return;
+      var interval = beatInterval();
+      if (!interval) return;
+      var rate = audio.playbackRate || 1;
+      var nowMedia = audio.currentTime;
+
+      // Re-anchor if this is the first tick since play, or if the audio position
+      // jumped (seek, loop restart) far enough that our running prediction is stale.
+      if (ed.nextClickMediaTime == null || Math.abs(ed.nextClickMediaTime - nowMedia) > interval * 2) {
+        ed.nextClickMediaTime = Math.ceil(nowMedia / interval) * interval;
+      }
+
+      var guard = 0;
+      while (guard < 32) {
+        guard++;
+        var ctxTime = ctx.currentTime + (ed.nextClickMediaTime - nowMedia) / rate;
+        if (ctxTime > ctx.currentTime + SCHEDULE_AHEAD) break;
+        var beatIdx = Math.round(ed.nextClickMediaTime / interval);
+        var strong = beatIdx % ed.beatsPerBar === 0;
+        if (ed.metronome) playClickAt(ctx, Math.max(ctxTime, ctx.currentTime), strong);
+        var delayMs = Math.max(0, (ctxTime - ctx.currentTime) * 1000);
+        setTimeout((function (s) { return function () { if (ed.isPlaying) flashPulse(s); }; })(strong), delayMs);
+        ed.nextClickMediaTime += interval;
+      }
+    }
+    function startScheduler() {
+      ed.nextClickMediaTime = null;
+      if (ed.schedulerTimer) clearInterval(ed.schedulerTimer);
+      ed.schedulerTimer = setInterval(schedulerTick, SCHEDULER_INTERVAL);
+      schedulerTick();
+    }
+    function stopScheduler() {
+      if (ed.schedulerTimer) clearInterval(ed.schedulerTimer);
+      ed.schedulerTimer = null;
+      ed.nextClickMediaTime = null;
+    }
+
+    function updatePlaybackRate() {
+      if (!ed.duration) return;
+      var rate = ed.bpm / (ed.sourceBpm || ed.bpm);
+      rate = Math.min(Math.max(rate, 0.25), 4);
+      audio.playbackRate = rate;
+    }
+
+    audio.addEventListener("loadedmetadata", function () {
+      ed.duration = audio.duration || 0;
+      if (ed.loopStart > ed.duration) ed.loopStart = 0;
+      if (!ed.loopEnd || ed.loopEnd > ed.duration || ed.loopEnd <= ed.loopStart) {
+        ed.loopEnd = Math.min(ed.loopStart + ed.beatsPerBar * beatInterval(), ed.duration);
+      }
+      renderScrubTicks();
+      setWindowSeconds(ed.windowSeconds, Math.max(ed.loopStart, windowSpan() / 2));
+      updatePlaybackRate();
+      updateScrub();
+      scheduleSave();
+    });
+    audio.addEventListener("timeupdate", function () {
+      ed.currentTime = audio.currentTime;
+      updateScrub();
+      updateLoopPlayhead();
+    });
+    audio.addEventListener("ended", function () {
+      ed.isPlaying = false;
+      playBtn.innerHTML = icon("play", 22);
+      stopScheduler();
+      stopLoopWatch();
+      stopTeleprompter();
+    });
+
+    function performLoopSeek() {
+      var g = ed.loopGain, ctx = ed.audioCtx;
+      if (g && ctx) {
+        var now = ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setValueAtTime(g.gain.value, now);
+        g.gain.linearRampToValueAtTime(0.05, now + 0.01);
+      }
+      audio.currentTime = ed.loopStart;
+      if (g && ctx) {
+        var onSeeked = function () {
+          audio.removeEventListener("seeked", onSeeked);
+          var now2 = ctx.currentTime;
+          g.gain.cancelScheduledValues(now2);
+          g.gain.setValueAtTime(g.gain.value, now2);
+          g.gain.linearRampToValueAtTime(1, now2 + 0.03);
+        };
+        audio.addEventListener("seeked", onSeeked);
+      }
+    }
+    function loopWatchTick() {
+      if (!ed.isPlaying) { ed.loopWatchRAF = null; return; }
+      ed.currentTime = audio.currentTime;
+      updateScrub();
+      updateLoopPlayhead();
+      if (ed.looping && audio.currentTime >= ed.loopEnd) performLoopSeek();
+      ed.loopWatchRAF = requestAnimationFrame(loopWatchTick);
+    }
+    function startLoopWatch() {
+      if (ed.loopWatchRAF) cancelAnimationFrame(ed.loopWatchRAF);
+      ed.loopWatchRAF = requestAnimationFrame(loopWatchTick);
+    }
+    function stopLoopWatch() {
+      if (ed.loopWatchRAF) cancelAnimationFrame(ed.loopWatchRAF);
+      ed.loopWatchRAF = null;
+    }
+
+    function togglePlayback() {
+      if (!ed.objectUrl && !ed.recordMode) return;
+      if (ed.isPlaying) {
+        if (ed.objectUrl) audio.pause();
+        ed.isPlaying = false;
+        playBtn.innerHTML = icon("play", 22);
+        recordPlayBtn.innerHTML = icon("play", 22);
+        stopScheduler();
+        stopLoopWatch();
+        stopTeleprompter();
+      } else {
+        var ctxForPlay = ensureAudioCtx();
+        if (ctxForPlay && ctxForPlay.state === "suspended") { try { ctxForPlay.resume(); } catch (e) {} }
+        if (ed.objectUrl) {
+          if (ed.looping && (audio.currentTime < ed.loopStart || audio.currentTime >= ed.loopEnd)) {
+            audio.currentTime = ed.loopStart;
+          }
+          audio.play();
+        }
+        ed.isPlaying = true;
+        playBtn.innerHTML = icon("pause", 22);
+        recordPlayBtn.innerHTML = icon("pause", 22);
+        startScheduler();
+        startLoopWatch();
+        if (ed.recordMode) startTeleprompter();
+      }
+    }
+    playBtn.onclick = togglePlayback;
+    recordPlayBtn.onclick = togglePlayback;
+
+    nameInput.oninput = function (e) { ed.name = e.target.value; scheduleSave(); };
+    lyricsArea.oninput = function (e) { ed.lyrics = e.target.value; scheduleSave(); };
+
+    function setBpm(val) {
+      ed.bpm = Math.round(Math.min(300, Math.max(40, val)) * 10) / 10;
+      bpmValue.textContent = formatBpm(ed.bpm) + " BPM";
+      renderBeats();
+      updatePlaybackRate();
+      scheduleSave();
+    }
+    bpmValue.textContent = formatBpm(ed.bpm) + " BPM";
+
+    function holdRepeat(el, fn) {
+      var timeoutId = null;
+      function tick() { fn(); timeoutId = setTimeout(tick, 90); }
+      el.addEventListener("pointerdown", function (e) { e.preventDefault(); fn(); timeoutId = setTimeout(tick, 420); });
+      function stop() { clearTimeout(timeoutId); }
+      el.addEventListener("pointerup", stop);
+      el.addEventListener("pointerleave", stop);
+      el.addEventListener("pointercancel", stop);
+    }
+    holdRepeat(document.getElementById("bpm-minus"), function () { setBpm(ed.bpm - 1); });
+    holdRepeat(document.getElementById("bpm-plus"), function () { setBpm(ed.bpm + 1); });
+
+    bpmAutoBtn.onclick = function () {
+      if (!ed.currentBlob) return;
+      bpmAutoBtn.textContent = "…";
+      detectBpm(ed.currentBlob).then(function (bpm) {
+        ed.sourceBpm = bpm;
+        setBpm(bpm);
+        bpmAutoBtn.textContent = "AUTO";
+      }).catch(function () { bpmAutoBtn.textContent = "AUTO"; });
+    };
+
+    zoomOutBtn.onclick = function () { setWindowSeconds(ed.windowSeconds * 1.5); };
+    zoomInBtn.onclick = function () { setWindowSeconds(ed.windowSeconds / 1.5); };
+
+    loopToggle.onclick = function () {
+      ed.looping = !ed.looping;
+      if (ed.looping) { loopToggle.style.background = "#332C1E"; loopToggle.style.border = "1px solid #DDA85C"; loopToggle.style.color = "#DDA85C"; }
+      else { loopToggle.style.background = "#1F2023"; loopToggle.style.border = "1px solid #33343A"; loopToggle.style.color = "#95979E"; }
+      scheduleSave();
+    };
+
+    function updateMetroToggleStyle() {
+      if (ed.metronome) { metroToggle.style.background = "#332C1E"; metroToggle.style.color = "#DDA85C"; metroToggle.style.border = "1px solid #DDA85C"; }
+      else { metroToggle.style.background = "none"; metroToggle.style.color = "#95979E"; metroToggle.style.border = "1px solid #33343A"; }
+    }
+    function updateMetroPanelSelection() {
+      document.querySelectorAll(".metro-sound-btn").forEach(function (b) {
+        var on = b.getAttribute("data-sound") === (ed.metronomeSound || "classic");
+        b.style.background = on ? "#332C1E" : "#1F2023";
+        b.style.color = on ? "#DDA85C" : "#95979E";
+        b.style.border = on ? "1px solid #DDA85C" : "1px solid #33343A";
+      });
+      document.querySelectorAll(".metro-rhythm-btn").forEach(function (b) {
+        var on = parseInt(b.getAttribute("data-beats"), 10) === ed.beatsPerBar;
+        b.style.background = on ? "#332C1E" : "#1F2023";
+        b.style.color = on ? "#DDA85C" : "#95979E";
+        b.style.border = on ? "1px solid #DDA85C" : "1px solid #33343A";
+      });
+      var vol = Math.round((ed.metronomeVolume != null ? ed.metronomeVolume : 0.7) * 100);
+      metroVolumeSlider.value = vol;
+      metroVolumeValue.textContent = vol + "%";
+    }
+    function openMetroPanel() {
+      updateMetroPanelSelection();
+      metroBackdrop.style.opacity = "1"; metroBackdrop.style.pointerEvents = "auto";
+      metroPanel.style.opacity = "1"; metroPanel.style.transform = "translateY(0)"; metroPanel.style.pointerEvents = "auto";
+    }
+    function closeMetroPanel() {
+      metroBackdrop.style.opacity = "0"; metroBackdrop.style.pointerEvents = "none";
+      metroPanel.style.opacity = "0"; metroPanel.style.transform = "translateY(8px)"; metroPanel.style.pointerEvents = "none";
+    }
+    metroBackdrop.onclick = closeMetroPanel;
+    metroClose.onclick = closeMetroPanel;
+    document.querySelectorAll(".metro-sound-btn").forEach(function (b) {
+      b.onclick = function () { ed.metronomeSound = b.getAttribute("data-sound"); updateMetroPanelSelection(); scheduleSave(); };
+    });
+    document.querySelectorAll(".metro-rhythm-btn").forEach(function (b) {
+      b.onclick = function () {
+        ed.beatsPerBar = parseInt(b.getAttribute("data-beats"), 10);
+        updateMetroPanelSelection();
+        renderBeats();
+        scheduleSave();
+      };
+    });
+    metroVolumeSlider.oninput = function () {
+      ed.metronomeVolume = parseInt(metroVolumeSlider.value, 10) / 100;
+      metroVolumeValue.textContent = metroVolumeSlider.value + "%";
+      scheduleSave();
+    };
+
+    var metroLongPressTimer = null;
+    var metroWasLongPress = false;
+    metroToggle.addEventListener("pointerdown", function () {
+      metroWasLongPress = false;
+      metroLongPressTimer = setTimeout(function () {
+        metroWasLongPress = true;
+        ensureAudioCtx();
+        openMetroPanel();
+      }, 480);
+    });
+    metroToggle.addEventListener("pointerup", function () { clearTimeout(metroLongPressTimer); });
+    metroToggle.addEventListener("pointerleave", function () { clearTimeout(metroLongPressTimer); });
+    metroToggle.addEventListener("pointercancel", function () { clearTimeout(metroLongPressTimer); });
+    metroToggle.onclick = function () {
+      if (metroWasLongPress) { metroWasLongPress = false; return; }
+      ed.metronome = !ed.metronome;
+      if (ed.metronome) ensureAudioCtx();
+      updateMetroToggleStyle();
+    };
+
+    var selecting = false;
+    var dragStartLine = null;
+
+    function renderLines() {
+      var lines = lyricsArea.value.split("\n");
+      recordLyricsView.innerHTML = lines.map(function (l, i) {
+        return '<div class="rec-line" data-i="' + i + '" style="min-height:1.4em;">' + (esc(l) || "&nbsp;") + "</div>";
+      }).join("");
+    }
+
+    function clearHighlight() {
+      var children = recordLyricsView.children;
+      for (var i = 0; i < children.length; i++) children[i].style.background = "transparent";
+    }
+
+    function highlightRange(a, b) {
+      var lo = Math.min(a, b), hi = Math.max(a, b);
+      var children = recordLyricsView.children;
+      for (var i = 0; i < children.length; i++) {
+        children[i].style.background = (i >= lo && i <= hi) ? "#DDA85C33" : "transparent";
+      }
+      ed.selRange = { startLine: lo, endLine: hi };
+    }
+
+    function lineFromPoint(x, y) {
+      var el = document.elementFromPoint(x, y);
+      while (el && el !== recordLyricsView) {
+        if (el.classList && el.classList.contains("rec-line")) return parseInt(el.getAttribute("data-i"), 10);
+        el = el.parentElement;
+      }
+      return null;
+    }
+
+    function setSelecting(on) {
+      selecting = on;
+      recordLyricsView.style.touchAction = on ? "none" : "pan-y";
+      if (on) {
+        recSelectBtn.style.background = "#332C1E";
+        recSelectBtn.style.color = "#DDA85C";
+        recSelectBtn.style.border = "1px solid #DDA85C";
+        recSelectBtn.textContent = "Drag across the text\u2026";
+      } else {
+        recSelectBtn.style.background = "#1F2023";
+      }
+    }
+
+    recordLyricsView.addEventListener("pointerdown", function (e) {
+      if (!selecting) return;
+      e.preventDefault();
+      var li = lineFromPoint(e.clientX, e.clientY);
+      if (li == null) return;
+      dragStartLine = li;
+      highlightRange(li, li);
+    });
+    recordLyricsView.addEventListener("pointermove", function (e) {
+      if (!selecting || dragStartLine == null) return;
+      e.preventDefault();
+      var li = lineFromPoint(e.clientX, e.clientY);
+      if (li == null) return;
+      highlightRange(dragStartLine, li);
+    });
+    window.addEventListener("pointerup", function () {
+      if (!selecting || dragStartLine == null) return;
+      dragStartLine = null;
+      setSelecting(false);
+      recSelectBtn.textContent = "Text selected";
+      recSelectBtn.style.color = "#7C9CF5";
+      recSelectBtn.style.border = "1px solid #7C9CF5";
+    });
+
+    function openRecordOverlay() {
+      ed.recordMode = true;
+      renderLines();
+      recordOverlay.style.display = "flex";
+      recordToggle.style.background = "#332C1E"; recordToggle.style.color = "#DDA85C"; recordToggle.style.border = "1px solid #DDA85C";
+      recordPlayBtn.innerHTML = ed.isPlaying ? icon("pause", 22) : icon("play", 22);
+      recMuteBtn.style.background = audio.muted ? "#332C1E" : "#1F2023";
+      recMuteBtn.style.color = audio.muted ? "#DDA85C" : "#95979E";
+      recSpeedValue.textContent = ed.scrollSpeed;
+      ed.selRange = null;
+      setSelecting(false);
+      recSelectBtn.textContent = "Select text";
+      recSelectBtn.style.color = "#95979E";
+      recSelectBtn.style.border = "1px solid #33343A";
+    }
+    function closeRecordOverlay() {
+      ed.recordMode = false;
+      recordOverlay.style.display = "none";
+      recordToggle.style.background = "none"; recordToggle.style.color = "#95979E"; recordToggle.style.border = "1px solid #33343A";
+      stopTeleprompter();
+    }
+    recordToggle.onclick = function () { if (ed.recordMode) closeRecordOverlay(); else openRecordOverlay(); };
+    recordClose.onclick = closeRecordOverlay;
+
+    recSelectBtn.onclick = function () {
+      if (selecting) { setSelecting(false); recSelectBtn.textContent = "Select text"; recSelectBtn.style.color = "#95979E"; recSelectBtn.style.border = "1px solid #33343A"; return; }
+      ed.selRange = null;
+      clearHighlight();
+      setSelecting(true);
+    };
+    recSpeedMinus.onclick = function () { ed.scrollSpeed = Math.max(5, ed.scrollSpeed - 5); recSpeedValue.textContent = ed.scrollSpeed; };
+    recSpeedPlus.onclick = function () { ed.scrollSpeed = Math.min(300, ed.scrollSpeed + 5); recSpeedValue.textContent = ed.scrollSpeed; };
+    recMuteBtn.onclick = function () {
+      audio.muted = !audio.muted;
+      recMuteBtn.style.background = audio.muted ? "#332C1E" : "#1F2023";
+      recMuteBtn.style.color = audio.muted ? "#DDA85C" : "#95979E";
+      recMuteBtn.style.border = audio.muted ? "1px solid #DDA85C" : "1px solid #33343A";
+    };
+
+    function lineHeightPx() {
+      var first = recordLyricsView.children[0];
+      var cs = window.getComputedStyle(first || recordLyricsView);
+      return parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.4);
+    }
+    function startTeleprompter() {
+      var totalLines = recordLyricsView.children.length;
+      var startLine = ed.selRange ? ed.selRange.startLine : 0;
+      var endLine = ed.selRange ? ed.selRange.endLine : Math.max(totalLines - 1, 0);
+      var lh = lineHeightPx();
+      var startTop = startLine * lh;
+      var endTop = (endLine + 1) * lh + lh;
+      recordLyricsView.scrollTop = startTop;
+      var lastTs = null;
+      function step(ts) {
+        if (lastTs == null) lastTs = ts;
+        var dt = (ts - lastTs) / 1000;
+        lastTs = ts;
+        recordLyricsView.scrollTop += ed.scrollSpeed * dt;
+        if (recordLyricsView.scrollTop < endTop && ed.isPlaying) ed.scrollRAF = requestAnimationFrame(step);
+      }
+      ed.scrollRAF = requestAnimationFrame(step);
+    }
+    function stopTeleprompter() { if (ed.scrollRAF) cancelAnimationFrame(ed.scrollRAF); ed.scrollRAF = null; }
+
+
+    var notesOpen = false;
+    function setNotesOpen(v) {
+      notesOpen = v;
+      notesPanel.style.transform = v ? "translateX(0)" : "translateX(100%)";
+      notesBackdrop.style.opacity = v ? "1" : "0";
+      notesBackdrop.style.pointerEvents = v ? "auto" : "none";
+      notesTab.innerHTML = v ? icon("forward", 15) : icon("back", 15);
+    }
+    notesTab.onclick = function () { setNotesOpen(!notesOpen); };
+    notesBackdrop.onclick = function () { setNotesOpen(false); };
+    function scheduleNotesSave() { ed.notes = notesContent.innerHTML; scheduleSave(); }
+    notesContent.oninput = scheduleNotesSave;
+    document.getElementById("note-bold").onclick = function () { notesContent.focus(); document.execCommand("bold"); scheduleNotesSave(); };
+    document.getElementById("note-italic").onclick = function () { notesContent.focus(); document.execCommand("italic"); scheduleNotesSave(); };
+    document.getElementById("note-size-minus").onclick = function () { notesContent.focus(); document.execCommand("fontSize", false, "2"); scheduleNotesSave(); };
+    document.getElementById("note-size-plus").onclick = function () { notesContent.focus(); document.execCommand("fontSize", false, "5"); scheduleNotesSave(); };
+    document.querySelectorAll(".note-color").forEach(function (b) {
+      b.onclick = function () { notesContent.focus(); document.execCommand("foreColor", false, b.getAttribute("data-color")); scheduleNotesSave(); };
+    });
+
+    fileInput.onchange = function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      ed.sourceBpm = ed.bpm;
+      activateAudioLocal(file);
+      idbSetBlob(ed.id, file).then(function (ok) {
+        if (!ok) { notice.style.display = "block"; notice.textContent = "Couldn't save the audio permanently — it will only last this session."; }
+        else notice.style.display = "none";
+      });
+    };
+
+    function activateAudioLocal(blob) {
+      if (ed.objectUrl) URL.revokeObjectURL(ed.objectUrl);
+      ed.objectUrl = URL.createObjectURL(blob);
+      ed.currentBlob = blob;
+      ed.isPlaying = false;
+      audio.src = ed.objectUrl;
+      audio.preservesPitch = true;
+      audio.mozPreservesPitch = true;
+      audio.webkitPreservesPitch = true;
+      audio.load();
+      timelineEmpty.style.display = "none";
+      timelinesWrap.style.display = "flex";
+      playBtn.style.background = "#7C9CF5";
+      playBtn.style.color = "#132038";
+      playBtn.innerHTML = icon("play", 22);
+      audioLabelText.style.display = "none";
+      audioLabel.style.padding = "8px";
+      audioLabel.style.marginLeft = "auto";
+      bpmAutoBtn.disabled = false;
+    }
+    ed.activateLocal = activateAudioLocal;
+
+    function encodeWav(buffer) {
+      var numChannels = buffer.numberOfChannels;
+      var sampleRate = buffer.sampleRate;
+      var length = buffer.length;
+      var blockAlign = numChannels * 2;
+      var dataSize = length * blockAlign;
+      var arrBuf = new ArrayBuffer(44 + dataSize);
+      var view = new DataView(arrBuf);
+      function writeStr(offset, str) { for (var i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); }
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * blockAlign, true);
+      view.setUint16(32, blockAlign, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, dataSize, true);
+      var channels = [];
+      for (var c = 0; c < numChannels; c++) channels.push(buffer.getChannelData(c));
+      var offset = 44;
+      for (var i = 0; i < length; i++) {
+        for (var c2 = 0; c2 < numChannels; c2++) {
+          var sample = Math.max(-1, Math.min(1, channels[c2][i]));
+          view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+          offset += 2;
+        }
+      }
+      return new Blob([arrBuf], { type: "audio/wav" });
+    }
+
+    var EDIT_MIN_WINDOW = 0.25;
+
+    function editWindowSpan() { return Math.min(ed.editWindowSeconds, ed.editBuffer ? ed.editBuffer.duration : ed.editWindowSeconds); }
+
+    function drawEditWaveform() {
+      var buffer = ed.editBuffer;
+      var cssWidth = editCanvas.clientWidth || 300;
+      var cssHeight = editCanvas.clientHeight || 140;
+      var dpr = window.devicePixelRatio || 1;
+      editCanvas.width = cssWidth * dpr;
+      editCanvas.height = cssHeight * dpr;
+      var ctx2d = editCanvas.getContext("2d");
+      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx2d.clearRect(0, 0, cssWidth, cssHeight);
+      var data = buffer.getChannelData(0);
+      var sr = buffer.sampleRate;
+      var span = editWindowSpan();
+      var startSample = Math.max(0, Math.floor(ed.editWindowStart * sr));
+      var endSample = Math.min(data.length, Math.ceil((ed.editWindowStart + span) * sr));
+      var totalSamples = Math.max(1, endSample - startSample);
+      var step = Math.max(1, Math.floor(totalSamples / cssWidth));
+      var mid = cssHeight / 2;
+      ctx2d.strokeStyle = "#6B6D74";
+      ctx2d.lineWidth = 1;
+      for (var x = 0; x < cssWidth; x++) {
+        var start = startSample + x * step;
+        var min = 1, max = -1;
+        for (var j = 0; j < step; j++) {
+          var idx = start + j;
+          if (idx >= endSample) break;
+          var v = data[idx];
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        if (max < min) { min = 0; max = 0; }
+        ctx2d.beginPath();
+        ctx2d.moveTo(x + 0.5, mid + min * mid * 0.92);
+        ctx2d.lineTo(x + 0.5, mid + max * mid * 0.92);
+        ctx2d.stroke();
+      }
+    }
+
+    function renderEditTicks() {
+      var span = editWindowSpan();
+      if (!span) { editTicks.innerHTML = ""; return; }
+      var step = niceTimeStep(span);
+      var firstTick = Math.ceil(ed.editWindowStart / step) * step;
+      var html = "";
+      for (var t = firstTick; t <= ed.editWindowStart + span; t += step) {
+        var pct = ((t - ed.editWindowStart) / span) * 100;
+        html += '<div style="position:absolute;left:' + pct + '%;top:14px;bottom:2px;width:1px;transform:translateX(-50%);background:#33343A88;"></div>';
+        html += '<span style="position:absolute;left:' + pct + '%;top:2px;transform:translateX(-50%);font-family:\'IBM Plex Mono\',monospace;font-size:9px;color:#6B6D74;white-space:nowrap;">' + formatTime(t) + "</span>";
+      }
+      editTicks.innerHTML = html;
+      editWindowLabel.textContent = formatTime(ed.editWindowStart) + "\u2013" + formatTime(ed.editWindowStart + span);
+    }
+
+    function setEditWindow(start, seconds) {
+      var dur = ed.editBuffer.duration;
+      var clampedSeconds = Math.min(Math.max(seconds, EDIT_MIN_WINDOW), Math.max(dur, EDIT_MIN_WINDOW));
+      var maxStart = Math.max(dur - clampedSeconds, 0);
+      ed.editWindowSeconds = clampedSeconds;
+      ed.editWindowStart = Math.min(Math.max(start, 0), maxStart);
+      drawEditWaveform();
+      renderEditTicks();
+      updateEditHandles();
+    }
+
+    function updateEditHandles() {
+      var span = editWindowSpan();
+      var sPct = ((ed.trimStart - ed.editWindowStart) / span) * 100;
+      var ePct = ((ed.trimEnd - ed.editWindowStart) / span) * 100;
+      var sc = Math.min(Math.max(sPct, -2), 102);
+      var ec = Math.min(Math.max(ePct, -2), 102);
+      editHandleStart.style.left = sc + "%";
+      editHandleEnd.style.left = ec + "%";
+      editDimLeft.style.width = Math.max(sc, 0) + "%";
+      editDimRight.style.width = Math.max(100 - ec, 0) + "%";
+      editStartLabel.textContent = formatTime(ed.trimStart);
+      editEndLabel.textContent = formatTime(ed.trimEnd);
+      editKeptLabel.textContent = formatTime(ed.trimEnd - ed.trimStart) + " kept";
+    }
+
+    function openAudioEdit() {
+      if (!ed.currentBlob) return;
+      if (ed.isPlaying) togglePlayback();
+      editOverlay.style.display = "flex";
+      editStatus.style.display = "block";
+      editStatus.textContent = "Loading waveform\u2026";
+      editZoomRow.style.display = "none";
+      editWaveWrap.style.display = "none";
+      editTimes.style.display = "none";
+      editPreviewRow.style.display = "none";
+      ed.currentBlob.arrayBuffer().then(function (buf) {
+        var ctx = ensureAudioCtx();
+        if (!ctx) throw new Error("no-ctx");
+        return new Promise(function (resolve, reject) {
+          ctx.decodeAudioData(buf.slice(0), resolve, reject);
+        });
+      }).then(function (buffer) {
+        ed.editBuffer = buffer;
+        ed.trimStart = 0;
+        ed.trimEnd = buffer.duration;
+        editStatus.style.display = "none";
+        editZoomRow.style.display = "flex";
+        editWaveWrap.style.display = "block";
+        editTimes.style.display = "flex";
+        editPreviewRow.style.display = "flex";
+        setEditWindow(0, buffer.duration);
+      }).catch(function () {
+        editStatus.textContent = "Couldn't load the waveform for this file.";
+      });
+    }
+    function closeAudioEdit() {
+      if (ed.editPreviewing) { audio.pause(); ed.editPreviewing = false; editPreviewBtn.innerHTML = icon("play", 18); }
+      editOverlay.style.display = "none";
+      ed.editBuffer = null;
+      ed.editPointers = {};
+      ed.editPinch = null;
+      ed.editPan = null;
+      ed.editDragging = null;
+    }
+    audioEditBtn.onclick = openAudioEdit;
+    editCancelBtn.onclick = closeAudioEdit;
+
+    editZoomOutBtn.onclick = function () { setEditWindow(ed.editWindowStart, ed.editWindowSeconds * 1.6); };
+    editZoomInBtn.onclick = function () {
+      var newSeconds = ed.editWindowSeconds / 1.6;
+      var center = ed.editWindowStart + editWindowSpan() / 2;
+      setEditWindow(center - newSeconds / 2, newSeconds);
+    };
+    editZoomFitBtn.onclick = function () { setEditWindow(0, ed.editBuffer.duration); };
+
+    editPreviewBtn.onclick = function () {
+      if (!ed.editBuffer) return;
+      if (ed.editPreviewing) {
+        audio.pause();
+        ed.editPreviewing = false;
+        editPreviewBtn.innerHTML = icon("play", 18);
+        return;
+      }
+      audio.currentTime = ed.trimStart;
+      audio.play();
+      ed.editPreviewing = true;
+      editPreviewBtn.innerHTML = icon("pause", 18);
+      var checkLoop = function () {
+        if (!ed.editPreviewing) return;
+        if (audio.currentTime >= ed.trimEnd) { audio.currentTime = ed.trimStart; }
+        requestAnimationFrame(checkLoop);
+      };
+      requestAnimationFrame(checkLoop);
+    };
+
+    function editTimeFromX(clientX) {
+      var rect = editWaveWrap.getBoundingClientRect();
+      var frac = (clientX - rect.left) / rect.width;
+      return ed.editWindowStart + frac * editWindowSpan();
+    }
+
+    editWaveWrap.addEventListener("pointerdown", function (e) {
+      if (!ed.editBuffer) return;
+      editWaveWrap.setPointerCapture(e.pointerId);
+      ed.editPointers[e.pointerId] = e.clientX;
+      var ids = Object.keys(ed.editPointers);
+      if (ids.length === 1) {
+        var t = editTimeFromX(e.clientX);
+        var span = editWindowSpan();
+        var rect = editWaveWrap.getBoundingClientRect();
+        var timeThreshold = (18 / rect.width) * span;
+        var distStart = Math.abs(t - ed.trimStart);
+        var distEnd = Math.abs(t - ed.trimEnd);
+        if (Math.min(distStart, distEnd) < timeThreshold) {
+          ed.editDragging = distStart < distEnd ? "start" : "end";
+        } else {
+          ed.editPan = { startX: e.clientX, startWindow: ed.editWindowStart };
+        }
+      } else if (ids.length === 2) {
+        ed.editDragging = null;
+        ed.editPan = null;
+        var x1 = ed.editPointers[ids[0]], x2 = ed.editPointers[ids[1]];
+        ed.editPinch = { dist: Math.abs(x2 - x1), windowSeconds: ed.editWindowSeconds, center: (editTimeFromX(x1) + editTimeFromX(x2)) / 2 };
+      }
+    });
+    editWaveWrap.addEventListener("pointermove", function (e) {
+      if (!(e.pointerId in ed.editPointers)) return;
+      ed.editPointers[e.pointerId] = e.clientX;
+      var ids = Object.keys(ed.editPointers);
+      if (ids.length === 2 && ed.editPinch) {
+        var x1 = ed.editPointers[ids[0]], x2 = ed.editPointers[ids[1]];
+        var dist = Math.abs(x2 - x1) || 1;
+        var scale = dist / (ed.editPinch.dist || 1);
+        var newSeconds = ed.editPinch.windowSeconds / scale;
+        setEditWindow(ed.editPinch.center - newSeconds / 2, newSeconds);
+        return;
+      }
+      if (ed.editDragging) {
+        var t = editTimeFromX(e.clientX);
+        if (ed.editDragging === "start") ed.trimStart = Math.min(Math.max(t, 0), ed.trimEnd - 0.05);
+        else ed.trimEnd = Math.max(Math.min(t, ed.editBuffer.duration), ed.trimStart + 0.05);
+        updateEditHandles();
+        return;
+      }
+      if (ed.editPan) {
+        var deltaX = e.clientX - ed.editPan.startX;
+        var rect = editWaveWrap.getBoundingClientRect();
+        var deltaTime = (deltaX / rect.width) * editWindowSpan();
+        setEditWindow(ed.editPan.startWindow - deltaTime, ed.editWindowSeconds);
+      }
+    });
+    function releaseEditPointer(e) {
+      delete ed.editPointers[e.pointerId];
+      var ids = Object.keys(ed.editPointers);
+      if (ids.length < 2) ed.editPinch = null;
+      if (ids.length === 0) { ed.editDragging = null; ed.editPan = null; }
+      else if (ids.length === 1) { ed.editPan = { startX: ed.editPointers[ids[0]], startWindow: ed.editWindowStart }; }
+    }
+    editWaveWrap.addEventListener("pointerup", releaseEditPointer);
+    editWaveWrap.addEventListener("pointercancel", releaseEditPointer);
+
+    editApplyBtn.onclick = function () {
+      if (!ed.editBuffer) return;
+      var buffer = ed.editBuffer;
+      var sr = buffer.sampleRate;
+      var startSample = Math.round(ed.trimStart * sr);
+      var endSample = Math.round(ed.trimEnd * sr);
+      var newLength = Math.max(1, endSample - startSample);
+      if (newLength >= buffer.length && startSample === 0) { closeAudioEdit(); return; }
+      var ctx = ensureAudioCtx();
+      var newBuffer = ctx.createBuffer(buffer.numberOfChannels, newLength, sr);
+      var tmp = new Float32Array(newLength);
+      for (var c = 0; c < buffer.numberOfChannels; c++) {
+        buffer.copyFromChannel(tmp, c, startSample);
+        newBuffer.copyToChannel(tmp, c, 0);
+      }
+      var wavBlob = encodeWav(newBuffer);
+      ed.trimUndoBlob = ed.currentBlob;
+      activateAudioLocal(wavBlob);
+      idbSetBlob(ed.id, wavBlob).then(function (ok) {
+        if (!ok) { notice.style.display = "block"; notice.textContent = "The trimmed audio is only saved for this session \u2014 it may not survive a reload."; }
+        else notice.style.display = "none";
+      });
+      audioUndoBtn.disabled = false;
+      audioUndoBtn.style.opacity = "1";
+      audioUndoBtn.style.color = "#95979E";
+      closeAudioEdit();
+    };
+
+    audioUndoBtn.onclick = function () {
+      if (!ed.trimUndoBlob) return;
+      var restore = ed.trimUndoBlob;
+      ed.trimUndoBlob = null;
+      activateAudioLocal(restore);
+      idbSetBlob(ed.id, restore).then(function (ok) {
+        if (!ok) { notice.style.display = "block"; notice.textContent = "Undo worked for this session, but couldn't be saved permanently."; }
+        else notice.style.display = "none";
+      });
+      audioUndoBtn.disabled = true;
+      audioUndoBtn.style.opacity = "0.6";
+      audioUndoBtn.style.color = "#4E4F55";
+    };
+
+    loopTimeline.addEventListener("pointerdown", function (e) {
+      if (!ed.duration) return;
+      loopTimeline.setPointerCapture(e.pointerId);
+      ed.pointers[e.pointerId] = e.clientX;
+      var ids = Object.keys(ed.pointers);
+      if (ids.length === 1) {
+        var now = Date.now();
+        if (ed.lastTapTime && (now - ed.lastTapTime) < 350 && Math.abs(e.clientX - ed.lastTapX) < 24) {
+          ed.lastTapTime = 0;
+          var tapT = snapToBeat(timeFromLoopX(e.clientX));
+          var interval0 = beatInterval();
+          ed.loopStart = Math.max(0, Math.min(tapT, ed.duration - interval0 * 4));
+          ed.loopEnd = Math.min(ed.loopStart + interval0 * 4, ed.duration);
+          updateLoopRegion();
+          scheduleSave();
+          return;
+        }
+        ed.lastTapTime = now;
+        ed.lastTapX = e.clientX;
+
+        var t = snapToBeat(timeFromLoopX(e.clientX));
+        var interval = beatInterval();
+        var distStart = Math.abs(t - ed.loopStart);
+        var distEnd = Math.abs(t - ed.loopEnd);
+        var rectHit = loopTimeline.getBoundingClientRect();
+        var pxThresholdTime = (26 / rectHit.width) * windowSpan();
+        var edgeThreshold = Math.max(interval * 1.5, pxThresholdTime);
+        if (Math.min(distStart, distEnd) < edgeThreshold) {
+          ed.dragging = distStart < distEnd ? "start" : "end";
+        } else if (t > ed.loopStart && t < ed.loopEnd) {
+          ed.dragging = "move";
+          ed.moveAnchor = { grabTime: t, loopStart: ed.loopStart, loopEnd: ed.loopEnd };
+        } else {
+          ed.pan = { startX: e.clientX, startWindow: ed.windowStart };
+        }
+      } else if (ids.length === 2) {
+        ed.dragging = null; ed.pan = null;
+        var x1 = ed.pointers[ids[0]], x2 = ed.pointers[ids[1]];
+        ed.pinch = { dist: Math.abs(x2 - x1), windowSeconds: ed.windowSeconds, center: (timeFromLoopX(x1) + timeFromLoopX(x2)) / 2 };
+      }
+    });
+    loopTimeline.addEventListener("pointermove", function (e) {
+      if (!(e.pointerId in ed.pointers)) return;
+      ed.pointers[e.pointerId] = e.clientX;
+      var ids = Object.keys(ed.pointers);
+      if (ids.length === 2 && ed.pinch) {
+        var x1 = ed.pointers[ids[0]], x2 = ed.pointers[ids[1]];
+        var dist = Math.abs(x2 - x1) || 1;
+        var scale = dist / (ed.pinch.dist || 1);
+        setWindowSeconds(ed.pinch.windowSeconds / scale, ed.pinch.center);
+        return;
+      }
+      if (ed.dragging === "move") {
+        var t2 = snapToBeat(timeFromLoopX(e.clientX));
+        var interval2 = beatInterval();
+        var rawDelta = t2 - ed.moveAnchor.grabTime;
+        var snappedDelta = Math.round(rawDelta / interval2) * interval2;
+        var width = ed.moveAnchor.loopEnd - ed.moveAnchor.loopStart;
+        var newStart = Math.max(0, Math.min(ed.moveAnchor.loopStart + snappedDelta, ed.duration - width));
+        ed.loopStart = newStart;
+        ed.loopEnd = newStart + width;
+        updateLoopRegion();
+        return;
+      }
+      if (ed.dragging) {
+        var t = snapToBeat(timeFromLoopX(e.clientX));
+        var interval = beatInterval();
+        if (ed.dragging === "start") ed.loopStart = Math.min(t, ed.loopEnd - interval);
+        else ed.loopEnd = Math.max(t, ed.loopStart + interval);
+        updateLoopRegion();
+        return;
+      }
+      if (ed.pan) {
+        var deltaX = e.clientX - ed.pan.startX;
+        var rect = loopTimeline.getBoundingClientRect();
+        var deltaTime = (deltaX / rect.width) * windowSpan();
+        setWindowStart(ed.pan.startWindow - deltaTime);
+      }
+    });
+    function releasePointer(e) {
+      delete ed.pointers[e.pointerId];
+      var ids = Object.keys(ed.pointers);
+      if (ids.length < 2) ed.pinch = null;
+      if (ids.length === 0) { if (ed.dragging) scheduleSave(); ed.dragging = null; ed.pan = null; ed.moveAnchor = null; }
+      else if (ids.length === 1) { ed.pan = { startX: ed.pointers[ids[0]], startWindow: ed.windowStart }; }
+    }
+    loopTimeline.addEventListener("pointerup", releasePointer);
+    loopTimeline.addEventListener("pointercancel", releasePointer);
+
+    scrubTimeline.addEventListener("pointerdown", function (e) {
+      if (!ed.duration) return;
+      var t = timeFromScrubX(e.clientX);
+      audio.currentTime = t;
+      ed.currentTime = t;
+      updateScrub();
+      setWindowStart(t - windowSpan() / 2);
+    });
+
+    function doSave() {
+      lsSet(projectKey(ed.id), JSON.stringify({
+        name: ed.name, bpm: ed.bpm, sourceBpm: ed.sourceBpm, lyrics: ed.lyrics, notes: ed.notes,
+        loopStart: ed.loopStart, loopEnd: ed.loopEnd, looping: ed.looping,
+        beatsPerBar: ed.beatsPerBar, metronomeSound: ed.metronomeSound, metronomeVolume: ed.metronomeVolume
+      }));
+      updateProjectMeta(ed.id, { name: ed.name, bpm: ed.bpm });
+    }
+
+    document.getElementById("ed-back").onclick = function () { doSave(); cleanupEditor(ed); backToMenu(); };
+    document.getElementById("ed-save").onclick = function () { doSave(); cleanupEditor(ed); backToMenu(); };
+
+    ed.flushOnHide = function () { if (document.visibilityState === "hidden") doSave(); };
+    window.addEventListener("beforeunload", doSave);
+    document.addEventListener("visibilitychange", ed.flushOnHide);
+    ed.doSaveRef = doSave;
+
+    if (ed.duration) {
+      renderScrubTicks();
+      setWindowSeconds(ed.windowSeconds, Math.max(ed.loopStart, windowSpan() / 2));
+      updateScrub();
+    }
+  }
+
+  function cleanupEditor(ed) {
+    if (ed.objectUrl) URL.revokeObjectURL(ed.objectUrl);
+    if (ed.audioCtx) { try { ed.audioCtx.close(); } catch (e) {} }
+    if (ed.scrollRAF) cancelAnimationFrame(ed.scrollRAF);
+    if (ed.loopWatchRAF) cancelAnimationFrame(ed.loopWatchRAF);
+    if (ed.schedulerTimer) clearInterval(ed.schedulerTimer);
+    if (ed.doSaveRef) window.removeEventListener("beforeunload", ed.doSaveRef);
+    if (ed.flushOnHide) document.removeEventListener("visibilitychange", ed.flushOnHide);
+  }
+
+  function setAppHeight() {
+    var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+    document.documentElement.style.setProperty("--app-height", h + "px");
+  }
+  setAppHeight();
+  window.addEventListener("resize", setAppHeight);
+  window.addEventListener("orientationchange", setAppHeight);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", setAppHeight);
+  function recomputeSoon() {
+    setTimeout(setAppHeight, 60);
+    setTimeout(setAppHeight, 250);
+    setTimeout(setAppHeight, 500);
+  }
+  document.addEventListener("focusin", recomputeSoon, true);
+  document.addEventListener("focusout", recomputeSoon, true);
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+
+  loadProjects();
+  renderMenu();
+})();
+</script>
+</body>
+</html>
